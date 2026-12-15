@@ -289,6 +289,11 @@ server {{
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-Proto https;
     }}
+    location /{s['sub_clash_path']}/ {{
+        proxy_pass http://127.0.0.1:{s['sub_port']};
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+    }}
 {xhttp_block}
     location / {{ return 404; }}
 }}
@@ -453,6 +458,7 @@ def provision(state_path):
             values = {'xrayTemplateConfig': json.dumps(template), 'webListen': '127.0.0.1',
                       'subEnable': 'true', 'subListen': '127.0.0.1', 'subPort': str(s['sub_port']),
                       'subPath': f"/{s['sub_path']}/", 'subURI': f"https://{s['domain']}/{s['sub_path']}/",
+                      'subClashEnable': 'true', 'subClashPath': f"/{s['sub_clash_path']}/", 'subClashURI': f"https://{s['domain']}/{s['sub_clash_path']}/",
                       'webCertFile': '', 'webKeyFile': '', 'subCertFile': '', 'subKeyFile': ''}
             for k, v in values.items():
                 if db.execute('SELECT 1 FROM settings WHERE key=?', (k,)).fetchone():
@@ -479,6 +485,7 @@ def provision(state_path):
     client = data.get('client', data)
     s['vless_link'] = make_link(s, client)
     s['subscription_url'] = f"https://{s['domain']}/{s['sub_path']}/{client['subId']}"
+    s['clash_subscription_url'] = f"https://{s['domain']}/{s['sub_clash_path']}/{client['subId']}"
     s['panel_url'] = f"https://{s['domain']}/{s['web_path']}/"
     write(state_path, s)
     subprocess.run(['systemctl', 'restart', 'x-ui'], check=True)
@@ -642,7 +649,7 @@ def main():
         s['mode'] = 'reality' if s['profile'] == 'reality-dual' else 'tls'
         ports = free_ports(4)
         s.update(panel_port=ports[0], sub_port=ports[1], site_port=ports[2], xhttp_port=ports[3],
-                 web_path=secrets.token_hex(16), sub_path=secrets.token_hex(16),
+                 web_path=secrets.token_hex(16), sub_path=secrets.token_hex(16), sub_clash_path='clash',
                  xhttp_path='/' + secrets.token_hex(16) + '/', short_id=secrets.token_hex(8),
                  username=secrets.token_hex(6), password=secrets.token_hex(16),
                  cert_dir='/root/cert/' + domain, site_dir='/var/www/' + domain)
@@ -719,7 +726,7 @@ def main():
         s = read(args[0])
         print(f"Панель 3x-ui: {s['panel_url']}\nЛогин: {s['username']}\nПароль: {s['password']}\n"
               f"Режим: {s['profile']}\nВходящий IP: {s['inbound_ip']}\nВыходящий IP: {s['outbound_ip']}\n"
-              f"Подписка: {s['subscription_url']}\nVLESS: {s['vless_link']}")
+              f"Подписка (raw): {s['subscription_url']}\nПодписка (Clash): {s['clash_subscription_url']}\nVLESS: {s['vless_link']}")
     else:
         raise ValueError('Неизвестная команда: ' + cmd)
 
