@@ -983,7 +983,7 @@ finish_install() {
   ensure_acme
   local acme=/root/.acme.sh/acme.sh rc=0
   "$acme" --set-default-ca --server letsencrypt >/dev/null
-  "$acme" --issue -d "$DOMAIN" -w /var/www/acme --keylength ec-256 > /root/vless-install/acme.log 2>&1 || rc=$?
+  "$acme" --issue -d "$DOMAIN" -w /var/www/acme --keylength ec-384 > /root/vless-install/acme.log 2>&1 || rc=$?
   [[ $rc == 0 || $rc == 2 ]] || die "$(core acme-error /root/vless-install/acme.log)"
   "$acme" --install-cert -d "$DOMAIN" --ecc --key-file "$CERT_DIR/privkey.pem" \
     --fullchain-file "$CERT_DIR/fullchain.pem" --reloadcmd 'systemctl reload nginx' >> /root/vless-install/acme.log 2>&1
