@@ -10,7 +10,7 @@ STATE="$APP_DIR/state.json"
 
 usage() {
   cat <<'EOF'
-VLESS Installer — установка на чистый Ubuntu 22.04/24.04 или Debian 12/13.
+VLESS Installer — установка на чистый Ubuntu 22.04/24.04/26.04/26.10 или Debian 12/13.
   sudo bash install.sh --domain vpn.example.com
   sudo bash install.sh                         # спросит домен
 Параметры:
@@ -230,12 +230,15 @@ def nginx_config(s, bootstrap=False):
 '''
     if bootstrap:
         return acme
+    use_http2_dir = s.get('nginx_http2_directive', False)
+    http2_opt = '' if use_http2_dir else ' http2'
+    http2_line = '    http2 on;\n' if use_http2_dir else ''
     if s['mode'] == 'reality':
-        listener = f"127.0.0.1:{s['site_port']} ssl http2 proxy_protocol"
+        listener = f"127.0.0.1:{s['site_port']} ssl{http2_opt} proxy_protocol"
         realip = 'set_real_ip_from 127.0.0.1; real_ip_header proxy_protocol;'
         xhttp_block = ''
     else:
-        listener = f"{inbound}:443 ssl http2"
+        listener = f"{inbound}:443 ssl{http2_opt}"
         realip = ''
         xhttp_block = f'''
     location ^~ {s['xhttp_path']} {{
@@ -264,7 +267,7 @@ def nginx_config(s, bootstrap=False):
 }}
 server {{
     listen {listener};
-    server_name {domain};
+{http2_line}    server_name {domain};
     ssl_certificate {s['cert_dir']}/fullchain.pem;
     ssl_certificate_key {s['cert_dir']}/privkey.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
@@ -547,9 +550,17 @@ def resume_stage(s):
     return 'certificate'
 
 
-def nginx_supports_reject(version):
+def nginx_version_tuple(version):
     m = re.search(r'nginx/(\d+)\.(\d+)\.(\d+)', version)
-    return bool(m and tuple(map(int, m.groups())) >= (1, 19, 4))
+    return tuple(map(int, m.groups())) if m else (0, 0, 0)
+
+
+def nginx_supports_reject(version):
+    return nginx_version_tuple(version) >= (1, 19, 4)
+
+
+def nginx_supports_http2_directive(version):
+    return nginx_version_tuple(version) >= (1, 25, 1)
 
 
 def verify_provisioned_inbound(s, listed):
@@ -658,8 +669,10 @@ def main():
         print(nginx_config(read(args[0]), len(args) > 1 and args[1] == 'bootstrap'))
     elif cmd == 'nginx-compat':
         r = subprocess.run(['nginx', '-v'], capture_output=True, text=True, check=True)
+        ver = r.stdout + r.stderr
         s = read(args[0])
-        s['nginx_reject_handshake'] = nginx_supports_reject(r.stdout + r.stderr)
+        s['nginx_reject_handshake'] = nginx_supports_reject(ver)
+        s['nginx_http2_directive'] = nginx_supports_http2_directive(ver)
         write(args[0], s)
         print('native' if s['nginx_reject_handshake'] else 'legacy')
     elif cmd == 'resume-stage':
@@ -774,7 +787,7 @@ firewall() {
   local ports p
   ports="$( { (sshd -T 2>/dev/null || true) | awk '$1=="port" {print $2}';
      printf '%s\n' "${SSH_CONNECTION:-}" | awk 'NF==4 {print $4}';
-     systemctl show ssh.socket -p Listen --value 2>/dev/null | sed -nE 's/.*:([0-9]+) .*/\1/p'; } | sort -un)"
+     (systemctl show ssh.socket -p Listen --value 2>/dev/null || true) | tr ' ' '\n' | sed -nE 's/^(.*:)?([0-9]+)$/\2/p'; } | sort -un)"
   ports="${ports:-22}"
   for p in $ports; do
     [[ "$p" =~ ^[0-9]+$ ]] || continue
@@ -1093,7 +1106,7 @@ main() {
   [[ $EUID -eq 0 ]] || die 'Запусти от root: sudo bash install.sh --domain vpn.example.com'
   [[ -f /etc/os-release ]] || die 'Не найдена информация о системе.'
   . /etc/os-release
-  case "$ID:$VERSION_ID" in ubuntu:22.04|ubuntu:24.04|debian:12|debian:13) ;; *) die 'Нужен Ubuntu 22.04/24.04 или Debian 12/13.' ;; esac
+  case "$ID:$VERSION_ID" in ubuntu:22.04|ubuntu:24.04|ubuntu:26.04|ubuntu:26.10|debian:12|debian:13) ;; *) die 'Нужен Ubuntu 22.04/24.04/26.04/26.10 или Debian 12/13.' ;; esac
   case "$(uname -m)" in x86_64|amd64) XARCH=amd64 ;; aarch64|arm64) XARCH=arm64 ;; *) die 'Поддерживаются amd64 и arm64.' ;; esac
   command -v systemctl >/dev/null || die 'Нужна система с systemd.'
   if [[ $REQUEST_RESUME == 1 ]]; then
